@@ -5,12 +5,14 @@ pub mod client;
 pub mod protocol;
 pub mod server;
 pub mod mesh;
+mod entities;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_replicon::prelude::EntityCommandsDiffExt;
 
-use crate::blockdefs::BlockId;
+use crate::blockdefs::{BlockId, BlockPrefabRegistry};
+use crate::voxels::entities::{spawn_block_entity, BlockEntityMap};
 use crate::voxels::protocol::{Chunk, ChunkDif};
 use crate::voxels::shared::ChunkMap;
 
@@ -60,6 +62,8 @@ pub const VOXEL_SIZE: f32 = 0.5;
 #[derive(SystemParam)]
 pub struct VoxelWorld<'w, 's> {
 	chunk_map: Res<'w, ChunkMap>,
+	prefabs: Res<'w, BlockPrefabRegistry>,
+	entity_map: Res<'w, BlockEntityMap>,
 	chunks: Query<'w, 's, &'static mut Chunk>,
 	commands: Commands<'w, 's>
 }
@@ -81,7 +85,19 @@ impl<'w, 's> VoxelWorld<'w, 's> {
 		let chunk_local_pos = block_to_chunk_local(block_pos);
 
 		let Some(&chunk_entity) = self.chunk_map.chunks.get(&chunk_pos) else { return false; };
-		if !self.chunks.contains(chunk_entity) { return false; }
+		let Ok(chunk) = self.chunks.get(chunk_entity) else { return false; };
+
+		// Need to remove the old block entity
+		if self.prefabs.0.contains_key(&chunk.get_voxel(chunk_local_pos)) {
+			// If the old entity isn't its like probably gone anyways hopefully?
+			if let Some(old_entity) = self.entity_map.get(&block_pos) {
+				self.commands.entity(*old_entity).despawn();
+			}
+		}
+
+		if self.prefabs.0.contains_key(&block_id) {
+			spawn_block_entity(&mut self.commands, &self.prefabs, block_pos, block_id, chunk_entity);
+		}
 
 		self.commands.entity(chunk_entity).apply_diff::<Chunk>(ChunkDif {
 			id: block_id,

@@ -5,9 +5,11 @@ use bevy::ecs::system::SystemParam;
 use bevy::pbr::ExtendedMaterial;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use serde::Deserialize;
+use bevy::reflect::serde::{TypedReflectDeserializer};
+use serde::de::DeserializeSeed;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
-
+use log::info;
 use crate::LoadingState;
 use crate::voxels::mesh::{ChunkMaterialRes, VoxelMaterial, VoxelMaterialExtension};
 
@@ -20,7 +22,8 @@ impl Plugin for BlocksPlugin {
 			.init_asset::<BlockDefinition>()
 			.init_asset_loader::<BlockDefinitionAssetLoader>()
 			.add_systems(Startup, load_blocks)
-			.add_systems(Update, register_blocks.run_if(in_state(LoadingState::Loading)));
+			.add_systems(Update, register_blocks.run_if(in_state(LoadingState::Loading)))
+			.add_systems(Update, setup_block_entities.run_if(in_state(LoadingState::PreparingEntities)));
 	}
 }
 
@@ -40,6 +43,8 @@ pub struct BlockDefinition {
 	pub solid: bool,
 	#[serde(default = "default_texture")]
 	pub texture: String,
+	#[serde(default)]
+	pub entity_comps: HashMap<String, ron::Value>,
 
 	// Generated values
 	#[serde(skip)]
@@ -181,7 +186,7 @@ fn register_blocks(
 	};
 
 	let Some(mut images) = params.images else {
-		next_state.set(LoadingState::Loaded);
+		next_state.set(LoadingState::PreparingEntities);
 		info!("Skipping loading block atlas and materials");
 
 		for handle in &blocks_folder.handles {
@@ -208,7 +213,7 @@ fn register_blocks(
 
 	info!("loading block atlas");
 
-	next_state.set(LoadingState::Loaded);
+	next_state.set(LoadingState::PreparingEntities);
 	
 	let (layout, sources, atlas) = build_block_atlas(texture_folder, &mut images);
 
@@ -251,6 +256,51 @@ fn register_blocks(
 	commands.insert_resource(ChunkMaterialRes(material_handle));
 
 	info!("Material resource created!");
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct BlockPrefabRegistry(pub HashMap<BlockId, Vec<Box<dyn PartialReflect>>>);
+
+fn setup_block_entities(world: &mut World) {
+	let block_registry = world.resource::<BlockRegistry>();
+	let app_types = world.resource::<AppTypeRegistry>().clone();
+	let types = app_types.read();
+
+	info!("Setting up block prefabs");
+	let mut prefabs: HashMap<BlockId, Vec<Box<dyn PartialReflect>>> = HashMap::new();
+
+	for def in &block_registry.definitions {
+		if def.entity_comps.is_empty() { continue; }
+		let mut comps: Vec<Box<dyn PartialReflect>> = Vec::new();
+
+		for (comp_path, comp_values) in &def.entity_comps {
+			let Some(reg) = types.get_with_type_path(comp_path).or_else(|| types.get_with_short_type_path(comp_path)) else {
+				error!("block '{}': unknown component: '{comp_path}'", def.key);
+				continue;
+			};
+
+			let comp_deserializer = TypedReflectDeserializer::new(reg, &types);
+			let comp = match comp_deserializer.deserialize(comp_values.clone()) {
+				Ok(comp) => comp,
+				Err(e) => {
+					error!("block '{}': bad data for component '{comp_path}': {e}", def.key);
+					continue;
+				}
+			};
+
+			comps.push(comp);
+		}
+		
+		if comps.is_empty() { continue; }
+
+		let id = block_registry.key_to_id.get(&def.key).unwrap();
+
+		prefabs.insert(*id, comps);
+	}
+
+	world.insert_resource(BlockPrefabRegistry(prefabs));
+
+	world.resource_mut::<NextState<LoadingState>>().set(LoadingState::Loaded);
 }
 
 #[macro_export]

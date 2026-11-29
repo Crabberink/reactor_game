@@ -8,15 +8,15 @@ mod shared;
 mod client;
 mod server;
 
-use bevy::prelude::*;
-use clap::Parser;
-use std::time::Duration;
-use lightyear::prelude::SyncConfig;
 use crate::cli::*;
 use crate::client::ClientPlugin;
 use crate::network::shared::FIXED_TIMESTEP_HZ;
 use crate::server::ServerPlugin;
 use crate::shared::SharedPlugin;
+use bevy::prelude::*;
+use clap::Parser;
+use lightyear::prelude::SyncConfig;
+use std::time::Duration;
 
 fn main() {
     let cli = Cli::parse();
@@ -50,6 +50,7 @@ fn main() {
 pub enum LoadingState {
     #[default]
     Loading,
+    PreparingEntities,
     Loaded
 }
 

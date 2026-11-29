@@ -7474,6 +7474,7 @@ dependencies = [
  "clap",
  "leafwing-input-manager",
  "lightyear",
+ "log",
  "rand 0.10.3",
  "ron",
  "serde",

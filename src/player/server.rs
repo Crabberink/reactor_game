@@ -7,11 +7,9 @@ use crate::voxels::protocol::Chunk;
 use crate::voxels::{world_to_block, VoxelWorld, VOXEL_SIZE};
 use avian3d::prelude::*;
 use bevy::app::{App, Plugin};
-use bevy::diagnostic::FrameCount;
 use bevy::log::info;
 use bevy::prelude::*;
 use leafwing_input_manager::action_state::ActionState;
-use leafwing_input_manager::buttonlike::ButtonState;
 use lightyear::connection::client_of::ClientOf;
 use lightyear::connection::host::HostServer;
 use lightyear::prelude::*;
@@ -22,13 +20,6 @@ impl Plugin for ServerPlayerPlugin {
         app.add_observer(handle_connected_player);
         app.add_systems(FixedUpdate, handle_player_actions);
         app.add_systems(FixedUpdate, player_block_place_break.run_if(in_state(LoadingState::Loaded)));
-
-        app.add_systems(PreUpdate, trace_pre);
-        app.add_systems(Update, trace_upd);
-        app.add_systems(PostUpdate, trace_post);
-        app.add_systems(FixedPreUpdate, trace_f_pre);
-        app.add_systems(FixedUpdate, trace_fixed);
-        app.add_systems(FixedPostUpdate, trace_f_post);
     }
 }
 
@@ -109,7 +100,7 @@ fn player_block_place_break(
 ) {
     block_id_palette!(block_registry, {
 		"rg_air" => air_id,
-        "rg_zart" => zart_id,
+        "rg_abyssite" => abyssite_id,
 	});
 
     for (entity, position, action_state) in player_query.iter_mut() {
@@ -140,48 +131,7 @@ fn player_block_place_break(
         if action_state.just_pressed(&PlayerAction::Place) {
             let block_position = world_to_block(hit_point + (ray_hit_data.normal * 0.5 * VOXEL_SIZE));
 
-            voxel_world.set_block(block_position, zart_id);
+            voxel_world.set_block(block_position, abyssite_id);
         }
     }
-}
-
-fn trace_break(
-    label: &'static str,
-    q: &Query<&ActionState<PlayerAction>>,
-    frame: &FrameCount,
-    last: &mut Option<[ButtonState; 3]>,
-) {
-    for a in q {
-        let Some(b) = a.button_data(&PlayerAction::Break) else { continue };
-        let now = [b.state, b.update_state, b.fixed_update_state];
-        if *last != Some(now) {
-            info!(target: "input_dbg", "{label:<14} frame={} state={:?} update={:?} fixed={:?}",
-                  frame.0, now[0], now[1], now[2]);
-            *last = Some(now);
-        }
-    }
-}
-
-fn trace_pre(q: Query<&ActionState<PlayerAction>>, f: Res<FrameCount>, mut l: Local<Option<[ButtonState; 3]>>) {
-    trace_break("PreUpdate", &q, &f, &mut l);
-}
-
-fn trace_upd(q: Query<&ActionState<PlayerAction>>, f: Res<FrameCount>, mut l: Local<Option<[ButtonState; 3]>>) {
-    trace_break("Update", &q, &f, &mut l);
-}
-
-fn trace_post(q: Query<&ActionState<PlayerAction>>, f: Res<FrameCount>, mut l: Local<Option<[ButtonState; 3]>>) {
-    trace_break("PostUpdate", &q, &f, &mut l);
-}
-
-fn trace_f_pre(q: Query<&ActionState<PlayerAction>>, f: Res<FrameCount>, mut l: Local<Option<[ButtonState; 3]>>) {
-    trace_break("FixedPreUpdate", &q, &f, &mut l);
-}
-
-fn trace_fixed(q: Query<&ActionState<PlayerAction>>, f: Res<FrameCount>, mut l: Local<Option<[ButtonState; 3]>>) {
-    trace_break("FixedUpdate", &q, &f, &mut l);
-}
-
-fn trace_f_post(q: Query<&ActionState<PlayerAction>>, f: Res<FrameCount>, mut l: Local<Option<[ButtonState; 3]>>) {
-    trace_break("FixedPostUpdate", &q, &f, &mut l);
 }

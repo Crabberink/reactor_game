@@ -2,11 +2,14 @@
 use bevy::app::App;
 use bevy::prelude::{Commands, Entity, Plugin, Query, With};
 use lightyear::prelude::{NetworkTarget, Replicate, ReplicationSender, VisibilityExt};
+use crate::voxels::entities::BlockEntityPlugin;
 
 pub struct ServerVoxelsPlugin;
 
 impl Plugin for ServerVoxelsPlugin {
-    fn build(&self, _app: &mut App) {}
+    fn build(&self, app: &mut App) {
+        app.add_plugins(BlockEntityPlugin);
+    }
 }
 
 pub fn spawn_chunk(

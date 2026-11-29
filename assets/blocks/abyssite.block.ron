@@ -2,5 +2,10 @@ BlockDefinition(
 	name: "Abyssite",
 	key: "rg_abyssite",
 	hardness: 2.0,
-	texture: "textures/TestTexture.png"
+	texture: "textures/Abyssite_8.png",
+	entity_comps: {
+		"TestBlockEntityComponent": (
+			dist: 1,
+		)
+	}
 )
