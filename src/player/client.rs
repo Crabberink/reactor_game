@@ -13,6 +13,7 @@ use leafwing_input_manager::prelude::{GamepadStick, InputMap, MouseMove, Virtual
 use lightyear::prelude::*;
 use std::f32::consts::PI;
 use bevy::light::CascadeShadowConfigBuilder;
+use leafwing_input_manager::buttonlike::ButtonState;
 
 pub struct ClientPlayerPlugin;
 impl Plugin for ClientPlayerPlugin {
@@ -23,9 +24,11 @@ impl Plugin for ClientPlayerPlugin {
         app.add_systems(FixedUpdate, handle_player_actions);
         app.add_systems(Update, (apply_head_pitch, update_view_angles));
         app.add_systems(FixedPreUpdate, write_look_axes);
-        app.add_systems(OnEnter(LoadingState::Loaded), lock_mouse);
+        app.add_systems(Update, lock_mouse.run_if(in_state(LoadingState::Loaded)));
 
         app.insert_resource(ClearColor(FOG_COLOR));
+
+        app.insert_resource(MouseLocked(true));
     }
 }
 
@@ -141,6 +144,13 @@ fn handle_player_actions(
         move_speed,
         _predicted
     ) in player_query.iter_mut() {
+        let b = action_state.button_data(&PlayerAction::Break);
+        if let Some(b) = b {
+            if b.fixed_update_state == ButtonState::JustPressed {
+                info!(target: "input_dbg_client", "Just pressed.");
+            }
+        }
+
         apply_character_action(&time, &spatial_query, entity, forces, computed_mass, action_state, move_speed);
     }
 }
@@ -175,8 +185,26 @@ fn write_look_axes(
     }
 }
 
+#[derive(Resource)]
+struct MouseLocked(bool);
+
 fn lock_mouse(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse_button: Res<ButtonInput<MouseButton>>,
+    mut mouse_locked: ResMut<MouseLocked>,
     mut cursor_options: Single<&mut CursorOptions>,
 ) {
-    cursor_options.grab_mode = CursorGrabMode::Locked;
+    if keys.just_pressed(KeyCode::Escape) {
+        mouse_locked.0 = !mouse_locked.0;
+    }
+
+    if mouse_button.just_pressed(MouseButton::Left) {
+        mouse_locked.0 = true;
+    }
+
+    if mouse_locked.0 {
+        cursor_options.grab_mode = CursorGrabMode::Locked;
+    } else {
+        cursor_options.grab_mode = CursorGrabMode::None;
+    }
 }

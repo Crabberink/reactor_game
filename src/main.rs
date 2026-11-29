@@ -11,7 +11,7 @@ mod server;
 use bevy::prelude::*;
 use clap::Parser;
 use std::time::Duration;
-
+use lightyear::prelude::SyncConfig;
 use crate::cli::*;
 use crate::client::ClientPlugin;
 use crate::network::shared::FIXED_TIMESTEP_HZ;
@@ -58,6 +58,8 @@ fn add_input_delay(app: &mut App) {
 
     // set some input-delay since we are predicting all entities (whatever the fuck that means)
     app.insert_resource(
-        InputTimelineConfig::default().with_input_delay(InputDelayConfig::fixed_input_delay(0)),
+        InputTimelineConfig::default()
+            .with_sync_config(SyncConfig { jitter_margin: 3.0, ..default() })
+            .with_input_delay(InputDelayConfig::fixed_input_delay(0)),
     );
 }
