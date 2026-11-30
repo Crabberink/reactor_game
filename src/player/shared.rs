@@ -36,7 +36,7 @@ impl Default for PlayerPhysicsBundle {
                 .lock_rotation_y()
                 .lock_rotation_z(),
             friction: Friction::ZERO.with_combine_rule(CoefficientCombine::Min),
-            gravity: GravityScale(0.0),
+            gravity: GravityScale(1.0),
         }
     }
 }

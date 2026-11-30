@@ -1,19 +1,16 @@
 ﻿use crate::LoadingState;
-use crate::chunks::CHUNK_STREAM_RANGE;
 use crate::player::shared::{MoveSpeed, PLAYER_HEIGHT, PLAYER_RADIUS, PlayerAction, PlayerPhysicsBundle, apply_character_action};
 use crate::player::{LOOK_SENSITIVITY, PlayerBody, PlayerHead};
-use crate::voxels::CHUNK_SIZE;
 use avian3d::prelude::{ComputedMass, Forces, SpatialQuery};
 use bevy::app::{App, Plugin};
 use bevy::prelude::*;
-use bevy::render::view::Tonemapping;
 use bevy::window::{CursorGrabMode, CursorOptions};
 use leafwing_input_manager::action_state::ActionState;
 use leafwing_input_manager::prelude::{GamepadStick, InputMap, MouseMove, VirtualDPad};
 use lightyear::prelude::*;
 use std::f32::consts::PI;
-use bevy::light::CascadeShadowConfigBuilder;
 use leafwing_input_manager::buttonlike::ButtonState;
+use crate::graphics::GraphicsBundle;
 
 pub struct ClientPlayerPlugin;
 impl Plugin for ClientPlayerPlugin {
@@ -26,13 +23,9 @@ impl Plugin for ClientPlayerPlugin {
         app.add_systems(FixedPreUpdate, write_look_axes);
         app.add_systems(Update, lock_mouse.run_if(in_state(LoadingState::Loaded)));
 
-        app.insert_resource(ClearColor(FOG_COLOR));
-
         app.insert_resource(MouseLocked(true));
     }
 }
-
-const FOG_COLOR: Color = Color::srgb(0.6, 0.7, 0.8);
 
 #[derive(Component)]
 struct ViewAngles {
@@ -58,22 +51,7 @@ fn handle_new_player(
             commands.entity(entity).insert(ViewAngles { pitch: 0.0, yaw: 0.0 });
             commands.spawn((
                 PlayerHead,
-                Camera3d::default(),
-                Tonemapping::None,
-                DistanceFog {
-                    color: FOG_COLOR,
-                    falloff: FogFalloff::Linear { 
-                        start: (CHUNK_SIZE as f32 * (CHUNK_STREAM_RANGE as f32 - 1.5)),
-                        end: (CHUNK_SIZE as f32 * (CHUNK_STREAM_RANGE as f32 - 0.5)),
-                    },
-                    ..default()
-                },
-                CascadeShadowConfigBuilder {
-                    num_cascades: 2,
-                    maximum_distance: 48.0,
-                    ..default()
-                }.build(),
-                Msaa::Off,
+                GraphicsBundle::default(),
                 Transform::from_xyz(0.0, PLAYER_HEIGHT / 2.0, 0.0),
                 ChildOf(entity),
             ));
@@ -144,13 +122,6 @@ fn handle_player_actions(
         move_speed,
         _predicted
     ) in player_query.iter_mut() {
-        let b = action_state.button_data(&PlayerAction::Break);
-        if let Some(b) = b {
-            if b.fixed_update_state == ButtonState::JustPressed {
-                info!(target: "input_dbg_client", "Just pressed.");
-            }
-        }
-
         apply_character_action(&time, &spatial_query, entity, forces, computed_mass, action_state, move_speed);
     }
 }

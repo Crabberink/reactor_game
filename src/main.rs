@@ -7,6 +7,7 @@ mod cli;
 mod shared;
 mod client;
 mod server;
+mod graphics;
 
 use crate::cli::*;
 use crate::client::ClientPlugin;

@@ -41,7 +41,7 @@ fn handle_connected_player(
     // Lets us decide color/position based on existing number of players
     let num_players = player_query.iter().count();
 
-    let spawn_pos = Vec3::new((num_players * 3) as f32, 0.0, 0.0);
+    let spawn_pos = Vec3::new((num_players * 3) as f32, 1.0, 0.0);
 
     commands.spawn((
         Name::new("Player"),
@@ -100,7 +100,7 @@ fn player_block_place_break(
 ) {
     block_id_palette!(block_registry, {
 		"rg_air" => air_id,
-        "rg_abyssite" => abyssite_id,
+        "rg_dirt" => abyssite_id,
 	});
 
     for (entity, position, action_state) in player_query.iter_mut() {
