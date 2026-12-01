@@ -9,7 +9,6 @@ use leafwing_input_manager::action_state::ActionState;
 use leafwing_input_manager::prelude::{GamepadStick, InputMap, MouseMove, VirtualDPad};
 use lightyear::prelude::*;
 use std::f32::consts::PI;
-use leafwing_input_manager::buttonlike::ButtonState;
 use crate::graphics::GraphicsBundle;
 
 pub struct ClientPlayerPlugin;
@@ -144,7 +143,7 @@ fn update_view_angles(
         let delta = action_state.axis_pair(&PlayerAction::Look);
 
         view_angles.yaw -= delta.x * LOOK_SENSITIVITY;
-        view_angles.pitch = (view_angles.pitch - delta.y * LOOK_SENSITIVITY).clamp(0.001 - PI / 2.0,PI / 2.0 - 0.001);
+        view_angles.pitch = (view_angles.pitch - delta.y * LOOK_SENSITIVITY).clamp(0.001 - PI / 2.0, PI / 2.0 - 0.001);
     }
 }
 

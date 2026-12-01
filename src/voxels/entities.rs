@@ -77,7 +77,10 @@ fn handle_block_entity_removed(
 ) {
     let Ok(entity) = q.get(trigger.entity) else { return };
 
-    info!("handle_block_entity_removed");
+    if map.0.get(&entity.pos) != Some(&trigger.entity) {
+        return;
+    }
+
     map.0.remove(&entity.pos);
 }
 
