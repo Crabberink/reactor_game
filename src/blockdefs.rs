@@ -6,6 +6,7 @@ use bevy::pbr::ExtendedMaterial;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::reflect::serde::{TypedReflectDeserializer};
+use clap::builder::Str;
 use serde::de::DeserializeSeed;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -69,12 +70,16 @@ pub type BlockId = u16;
 pub struct BlockRegistry {
 	definitions: Vec<BlockDefinition>,
 	key_to_id: HashMap<String, BlockId>,
+	id_to_key: HashMap<BlockId, String>,
 }
 
 #[allow(dead_code)]
 impl BlockRegistry {
 	pub fn get_id(&self, key: &str) -> Option<BlockId> {
 		self.key_to_id.get(key).copied()
+	}
+	pub fn get_key(&self, id: BlockId) -> Option<&String> {
+		self.id_to_key.get(&id)
 	}
 
 	pub fn get_def(&self, id: BlockId) -> Option<&BlockDefinition> {
@@ -88,6 +93,7 @@ impl BlockRegistry {
 	fn register(&mut self, block_def: BlockDefinition) {
 		let id: BlockId = self.definitions.len() as BlockId;
 		self.key_to_id.insert(block_def.key.clone(), id);
+		self.id_to_key.insert(id, block_def.key.clone());
 		self.definitions.push(block_def);
 	}
 }
@@ -290,7 +296,7 @@ fn setup_block_entities(world: &mut World) {
 
 			comps.push(comp);
 		}
-		
+
 		if comps.is_empty() { continue; }
 
 		let id = block_registry.key_to_id.get(&def.key).unwrap();
@@ -307,10 +313,11 @@ fn setup_block_entities(world: &mut World) {
 macro_rules! block_id_palette {
 	( $registry:expr, { $($key:literal => $name:ident),* $(,)?}) => {
 		$(
-			let Some($name) = $registry.get_id($key) else {
+
+			let $name = $registry.get_id($key).unwrap_or_else(|| {
 				bevy::log::error!("Failed to get a block id for key: '{}'!", $key);
-				return;
-			};
+				return 0;
+			});
 		)*
 	};
 }

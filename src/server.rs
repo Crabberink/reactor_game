@@ -5,6 +5,7 @@ use crate::player::server::ServerPlayerPlugin;
 use crate::voxels::server::ServerVoxelsPlugin;
 use bevy::app::{App, Plugin};
 use lightyear::prelude::ReplicationMetadata;
+use crate::saving::SavingPlugin;
 
 pub struct ServerPlugin;
 
@@ -16,5 +17,6 @@ impl Plugin for ServerPlugin {
         app.add_plugins(ServerPlayerPlugin);
         app.add_plugins(ServerVoxelsPlugin);
         app.add_plugins(ServerChunksPlugin);
+        app.add_plugins(SavingPlugin);
     }
 }

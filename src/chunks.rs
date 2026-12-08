@@ -2,13 +2,18 @@ use crate::voxels::protocol::Chunk;
 use crate::voxels::server::spawn_chunk;
 use crate::voxels::shared::ChunkMap;
 use crate::voxels::{CHUNK_SIZE, ChunkPos};
-use crate::{LoadingState, block_id_palette, blockdefs::BlockRegistry, voxels::{self, world_to_chunk}};
+use crate::{block_id_palette, blockdefs::BlockRegistry, voxels::{self, world_to_chunk}, world_generation, LoadingState};
 use avian3d::prelude::Position;
 use bevy::tasks::futures::check_ready;
-use bevy::tasks::{AsyncComputeTaskPool, Task};
+use bevy::tasks::{AsyncComputeTaskPool, IoTaskPool, Task};
 use bevy::{platform::collections::HashSet, prelude::*};
 use lightyear::prelude::{ControlledBy, ReplicationSender, VisibilityExt};
 use std::collections::VecDeque;
+use bevy::log::tracing;
+use bevy::log::tracing_subscriber::registry;
+use crate::blockdefs::SharedBlockRegistry;
+use crate::saving::chunks::{ChunkKey, ChunkSave};
+use crate::saving::WorldStore;
 
 pub struct ServerChunksPlugin;
 
@@ -58,7 +63,9 @@ struct InFlight(HashSet<ChunkPos>);
 const MAX_IN_FLIGHT: usize = 32;
 
 fn update_loaded_chunks(
-    block_registry: Res<BlockRegistry>,
+    shared_block_registry: Res<SharedBlockRegistry>,
+    store: Res<WorldStore>,
+    chunks: Query<&Chunk>,
     mut loaded: ResMut<ChunkMap>,
     mut in_flight: ResMut<InFlight>,
     mut loaders: Query<(&Position, &mut ChunkLoader)>,
@@ -75,12 +82,7 @@ fn update_loaded_chunks(
         desired.extend(chunks_in_range(current_chunk, loader.range));
     }
 
-    block_id_palette!(block_registry, {
-		"rg_air" => air_id,
-        "rg_dirt" => dirt_id,
-	});
-
-    let pool = AsyncComputeTaskPool::get();
+    let io_task_pool = IoTaskPool::get();
 
     let mut chunks_to_queue: Vec<ChunkPos> = desired.iter()
         .filter(|p| !loaded.chunks.contains_key(*p) && !in_flight.contains(*p))
@@ -95,22 +97,53 @@ fn update_loaded_chunks(
     });
 
     for &pos in chunks_to_queue.iter().take(MAX_IN_FLIGHT.saturating_sub(in_flight.len())) {
-        let gen_task = pool.spawn(async move {
-            let chunk = if pos.y * CHUNK_SIZE as i32 >= 0 {
-                Chunk::from_block(air_id, pos)
-            } else {
-                Chunk::from_block(dirt_id, pos)
-            };
+        let store = store.clone();
+        let registry = shared_block_registry.clone();
 
-            chunk
+        let load_task = io_task_pool.spawn(async move {
+            match store.get(ChunkKey { dim: 0, pos }) {
+                Ok(Some(save)) => {
+                    match Chunk::from_save(save, pos, &registry) {
+                        Ok(chunk) => chunk,
+                        Err(err) => {
+                            error!("Failed to load chunk: {:?}, regenerating", err);
+
+                            let gen_task = AsyncComputeTaskPool::get().spawn(async move {
+                                world_generation::generate_chunk(pos, &registry)
+                            });
+
+                            return gen_task.await;
+                        }
+                    }
+                },
+                _ => {
+                    let gen_task = AsyncComputeTaskPool::get().spawn(async move {
+                        world_generation::generate_chunk(pos, &registry)
+                    });
+
+                    return gen_task.await;
+                }
+            }
         });
 
-        commands.spawn(ChunkGenTask { pos, task: gen_task });
+        commands.spawn(ChunkGenTask { pos, task: load_task });
         in_flight.insert(pos);
     }
 
     loaded.chunks.retain(|pos, chunk_entity| {
         if desired.contains(pos) { return true; }
+
+        if let Ok(chunk) = chunks.get(*chunk_entity) {
+            let save = chunk.to_save(&shared_block_registry);
+
+            store.put_many(&[(
+                ChunkKey {
+                    dim: 0,
+                    pos: *pos,
+                },
+                save
+            )]).expect("Write should succeed");
+        }
 
         commands.entity(*chunk_entity).despawn();
         for mut s in &mut streams {

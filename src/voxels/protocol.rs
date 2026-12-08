@@ -1,9 +1,12 @@
 ﻿use std::sync::Arc;
-use crate::blockdefs::BlockId;
+use crate::blockdefs::{BlockId, BlockRegistry};
 use crate::voxels::*;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
+use crate::block_id_palette;
+use crate::saving::chunks::{ChunkSave, SaveError};
+use crate::saving::SAVE_VERSION;
 
 pub struct VoxelsProtocolPlugin;
 
@@ -85,6 +88,50 @@ impl PalettedData {
     }
 }
 
+impl PalettedData {
+    /// Builds a new PalettedData that doesn't contain unused entries
+    fn compacted(&self) -> Self {
+        let mut out = Self::new(self.get(0));
+        for i in 1..CHUNK_VOLUME { out.set(i, self.get(i)); } // set() builds a minimal palette
+        out
+    }
+
+    pub fn to_save_representation(&self, name_of: impl Fn(BlockId) -> String) -> ChunkSave {
+        let t = self.compacted();
+
+        let data = t.data.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let names: Vec<String> = t.types.iter().map(|&id| name_of(id)).collect();
+
+        ChunkSave {
+            version: SAVE_VERSION,
+            palette: names,
+            words: data,
+            log2_bits: t.log2_bits
+        }
+    }
+
+    pub fn from_save_representation(
+        types: Vec<BlockId>,
+        log2_bits: u8,
+        bytes: &[u8]
+    ) -> Result<Self, SaveError> {
+        if log2_bits > size_of::<BlockId>() as u8 || types.is_empty() { return Err(SaveError::Corrupt); }
+        if bytes.len() != Self::words_for(log2_bits) * 8 { return Err(SaveError::Corrupt); }
+
+        let data: Vec<u64> = bytes.chunks_exact(8)
+            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+
+        let this = Self { types, data, log2_bits };
+
+        if (0..CHUNK_VOLUME).any(|i| Self::raw_get(&this.data, log2_bits, i) as usize >= this.types.len()) {
+            return Err(SaveError::Corrupt);
+        }
+
+        Ok(this)
+    }
+}
+
 #[derive(Component, Serialize, Deserialize, Reflect, Clone)]
 pub struct Chunk {
     pub coord: ChunkPos,
@@ -119,6 +166,36 @@ impl Chunk {
             coord: pos,
             data: Arc::new(PalettedData::new(block)),
         }
+    }
+
+    pub fn from_save(save: ChunkSave, pos: ChunkPos, block_registry: &BlockRegistry) -> Result<Self, SaveError> {
+        let types: Vec<BlockId> = save.palette.iter().map(|name| {
+            block_registry.get_id(name).unwrap_or_else(|| {
+                error!("Failed to get a block id for key: '{}'!", name);
+                return 0;
+            })
+        }).collect();
+
+        let data = PalettedData::from_save_representation(
+            types,
+            save.log2_bits,
+            save.words.as_slice()
+        )?;
+
+        Ok(Chunk {
+            coord: pos,
+            data: Arc::new(data),
+        })
+    }
+
+    pub fn to_save(&self, block_registry: &BlockRegistry) -> ChunkSave {
+        self.data.to_save_representation(|id| {
+            let Some(key) = block_registry.get_key(id) else {
+                return "rg_err".to_string();
+            };
+            
+            key.clone()
+        })
     }
 }
 

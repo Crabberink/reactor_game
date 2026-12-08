@@ -6,15 +6,17 @@ use bevy::time::common_conditions::on_timer;
 use serde::{Deserialize, Serialize};
 use crate::block_id_palette;
 use crate::blockdefs::{BlockId, BlockPrefabRegistry, BlockRegistry};
-use crate::voxels::{BlockPos, VoxelWorld};
+use crate::voxels::{world_to_chunk, BlockPos, VoxelWorld, block_to_chunk};
+use crate::voxels::protocol::Chunk;
+use crate::voxels::shared::ChunkMap;
 
 pub struct BlockEntityPlugin;
 impl Plugin for BlockEntityPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockEntityMap>();
-
         app.add_observer(handle_block_entity_added);
         app.add_observer(handle_block_entity_removed);
+
+        app.register_required_components::<Chunk, BlockEntityMap>();
 
         app.add_systems(FixedUpdate, test_block_entity_system.run_if(on_timer(Duration::from_secs_f32(1.0))));
     }
@@ -40,7 +42,7 @@ fn test_block_entity_system(
     }
 }
 
-#[derive(Resource, Serialize, Deserialize, Default, Clone, PartialEq, Debug, Deref, DerefMut)]
+#[derive(Component, Serialize, Deserialize, Default, Clone, PartialEq, Debug, Deref, DerefMut)]
 pub struct BlockEntityMap(pub HashMap<BlockPos, Entity>);
 
 pub(super) fn spawn_block_entity(
@@ -62,10 +64,15 @@ pub(super) fn spawn_block_entity(
 fn handle_block_entity_added(
     trigger: On<Add<BlockEntity>>,
     q: Query<&BlockEntity>,
-    mut map: ResMut<BlockEntityMap>,
+    chunk_map: Res<ChunkMap>,
+    mut entity_maps: Query<&mut BlockEntityMap>,
 ) {
-    info!("handle_block_entity_added");
     let Ok(entity) = q.get(trigger.entity) else { return };
+    let Some(chunk_entity) = chunk_map.chunks.get(&block_to_chunk(entity.pos)) else { return };
+    let Ok(mut map) = entity_maps.get_mut(*chunk_entity) else {
+        error!("Chunk entity with no block map: {chunk_entity}");
+        return
+    };
 
     map.0.insert(entity.pos, trigger.entity);
 }
@@ -73,13 +80,15 @@ fn handle_block_entity_added(
 fn handle_block_entity_removed(
     trigger: On<Remove<BlockEntity>>,
     q: Query<&BlockEntity>,
-    mut map: ResMut<BlockEntityMap>,
+    chunk_map: Res<ChunkMap>,
+    mut entity_maps: Query<&mut BlockEntityMap>,
 ) {
     let Ok(entity) = q.get(trigger.entity) else { return };
-
-    if map.0.get(&entity.pos) != Some(&trigger.entity) {
-        return;
-    }
+    let Some(chunk_entity) = chunk_map.chunks.get(&block_to_chunk(entity.pos)) else { return };
+    let Ok(mut map) = entity_maps.get_mut(*chunk_entity) else {
+        error!("Chunk entity with no block map: {chunk_entity}");
+        return
+    };
 
     map.0.remove(&entity.pos);
 }

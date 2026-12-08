@@ -8,6 +8,8 @@ mod shared;
 mod client;
 mod server;
 mod graphics;
+mod saving;
+mod world_generation;
 
 use crate::cli::*;
 use crate::client::ClientPlugin;

@@ -100,7 +100,7 @@ fn player_block_place_break(
 ) {
     block_id_palette!(block_registry, {
 		"rg_air" => air_id,
-        "rg_dirt" => abyssite_id,
+        "rg_abyssite" => abyssite_id,
 	});
 
     for (entity, position, action_state) in player_query.iter_mut() {

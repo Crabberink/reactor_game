@@ -56,6 +56,7 @@ pub fn chunk_to_world(chunk_pos: ChunkPos) -> Vec3 {
 }
 
 pub const CHUNK_SIZE: usize = 32;
+pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 pub const VOXEL_SIZE: f32 = 0.5;
 
 // YO there are genuine levels to this shit I barely know whats happening here
@@ -63,8 +64,7 @@ pub const VOXEL_SIZE: f32 = 0.5;
 pub struct VoxelWorld<'w, 's> {
 	chunk_map: Res<'w, ChunkMap>,
 	prefabs: Res<'w, BlockPrefabRegistry>,
-	entity_map: Res<'w, BlockEntityMap>,
-	chunks: Query<'w, 's, &'static mut Chunk>,
+	chunks: Query<'w, 's, (&'static mut Chunk, &'static mut BlockEntityMap)>,
 	commands: Commands<'w, 's>
 }
 
@@ -75,7 +75,7 @@ impl<'w, 's> VoxelWorld<'w, 's> {
 		let chunk_local_pos = block_to_chunk_local(block_pos);
 
 		let chunk_entity = self.chunk_map.chunks.get(&chunk_pos)?;
-		let chunk = self.chunks.get(*chunk_entity).ok()?;
+		let (chunk, _map) = self.chunks.get(*chunk_entity).ok()?;
 
 		Some(chunk.get_voxel(chunk_local_pos))
 	}
@@ -85,9 +85,9 @@ impl<'w, 's> VoxelWorld<'w, 's> {
 		let chunk_local_pos = block_to_chunk_local(block_pos);
 
 		let Some(&chunk_entity) = self.chunk_map.chunks.get(&chunk_pos) else { return false; };
-		let Ok(chunk) = self.chunks.get(chunk_entity) else { return false; };
+		let Ok((chunk, map)) = self.chunks.get(chunk_entity) else { return false; };
 
-		if let Some(old_entity) = self.entity_map.get(&block_pos) {
+		if let Some(old_entity) = map.get(&block_pos) {
 			self.commands.entity(*old_entity).despawn();
 		}
 

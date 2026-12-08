@@ -30,7 +30,7 @@ impl Default for PlayerPhysicsBundle {
     fn default() -> Self {
         PlayerPhysicsBundle {
             rigid_body: RigidBody::Dynamic,
-            collider: Collider::cylinder(PLAYER_RADIUS, PLAYER_HEIGHT),
+            collider: Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT - PLAYER_RADIUS),
             locked_axes: LockedAxes::default()
                 .lock_rotation_x()
                 .lock_rotation_y()
