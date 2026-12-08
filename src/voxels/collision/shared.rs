@@ -119,7 +119,6 @@ pub fn collect_generated_chunk_colliders(
             continue;
         };
 
-
         commands.entity(entity)
             .try_insert(collider);
     }

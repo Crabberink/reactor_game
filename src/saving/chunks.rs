@@ -53,6 +53,7 @@ pub struct ChunkSave {
     pub log2_bits: u8,
     #[serde(with = "serde_bytes")]
     pub words: Vec<u8>,
+    pub entities: Option<Vec<u8>>,
 }
 
 impl ChunkSave {
@@ -62,8 +63,16 @@ impl ChunkSave {
             palette: vec![],
             log2_bits: 0xFF,
             words: vec![],
+            entities: None,
         }
     }
+
+    pub fn with_entities(mut self, entities: Option<Vec<u8>>) -> Self {
+        self.entities = entities;
+        self
+    }
+    
+    pub fn take_entities(&mut self) -> Option<Vec<u8>> { self.entities.take() }
 }
 
 impl redb::Value for ChunkSave {

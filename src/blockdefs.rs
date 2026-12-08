@@ -98,7 +98,7 @@ impl BlockRegistry {
 	}
 }
 
-#[derive(Resource, Default, Deref, DerefMut)]
+#[derive(Resource, Default, Deref, DerefMut, Clone)]
 pub struct SharedBlockRegistry(Arc<BlockRegistry>);
 
 #[derive(Default, TypePath)]

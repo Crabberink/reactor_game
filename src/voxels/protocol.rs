@@ -106,7 +106,8 @@ impl PalettedData {
             version: SAVE_VERSION,
             palette: names,
             words: data,
-            log2_bits: t.log2_bits
+            log2_bits: t.log2_bits,
+            entities: None,
         }
     }
 
@@ -193,7 +194,7 @@ impl Chunk {
             let Some(key) = block_registry.get_key(id) else {
                 return "rg_err".to_string();
             };
-            
+
             key.clone()
         })
     }

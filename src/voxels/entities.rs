@@ -52,7 +52,7 @@ pub(super) fn spawn_block_entity(
     id: BlockId,
     chunk: Entity,
 ) {
-    let mut entity = commands.spawn((BlockEntity { pos }, ChildOf(chunk)));
+    let mut entity = commands.spawn((BlockEntity { pos }));
 
     for c in prefabs.0.get(&id).into_iter().flatten() {
         if let Ok(cloned_comp) = c.reflect_clone() {
@@ -66,7 +66,10 @@ fn handle_block_entity_added(
     q: Query<&BlockEntity>,
     chunk_map: Res<ChunkMap>,
     mut entity_maps: Query<&mut BlockEntityMap>,
+    mut commands: Commands,
 ) {
+    info!("Added block entity");
+
     let Ok(entity) = q.get(trigger.entity) else { return };
     let Some(chunk_entity) = chunk_map.chunks.get(&block_to_chunk(entity.pos)) else { return };
     let Ok(mut map) = entity_maps.get_mut(*chunk_entity) else {
@@ -75,6 +78,7 @@ fn handle_block_entity_added(
     };
 
     map.0.insert(entity.pos, trigger.entity);
+    commands.entity(trigger.entity).insert(ChildOf(*chunk_entity));
 }
 
 fn handle_block_entity_removed(
@@ -94,6 +98,7 @@ fn handle_block_entity_removed(
 }
 
 #[derive(Component, Reflect, Serialize, Deserialize, Clone)]
+#[reflect(Component)]
 pub struct BlockEntity {
     pub pos: BlockPos,
 }

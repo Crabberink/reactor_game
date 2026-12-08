@@ -7,13 +7,19 @@ use avian3d::prelude::Position;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, IoTaskPool, Task};
 use bevy::{platform::collections::HashSet, prelude::*};
-use lightyear::prelude::{ControlledBy, ReplicationSender, VisibilityExt};
+use lightyear::prelude::{ControlledBy, ReplicateLike, Replicated, ReplicationSender, VisibilityExt};
 use std::collections::VecDeque;
+use std::thread::spawn;
 use bevy::log::tracing;
 use bevy::log::tracing_subscriber::registry;
+use bevy::reflect::TypeRegistry;
+use bevy::world_serialization::serde::{DynamicWorldSerializer, WorldDeserializer};
+use lightyear::utils::collections::EntityHashMap;
 use crate::blockdefs::SharedBlockRegistry;
 use crate::saving::chunks::{ChunkKey, ChunkSave};
 use crate::saving::WorldStore;
+use crate::voxels::entities::BlockEntityMap;
+use serde::de::DeserializeSeed;
 
 pub struct ServerChunksPlugin;
 
@@ -55,7 +61,7 @@ impl ChunkLoader {
 }
 
 #[derive(Component)]
-struct ChunkGenTask { pos: ChunkPos, task: Task<Chunk> }
+struct ChunkGenTask { pos: ChunkPos, task: Task<(Chunk, Option<Vec<u8>>)> }
 
 #[derive(Resource, Default, Deref, DerefMut)]
 struct InFlight(HashSet<ChunkPos>);
@@ -65,7 +71,6 @@ const MAX_IN_FLIGHT: usize = 32;
 fn update_loaded_chunks(
     shared_block_registry: Res<SharedBlockRegistry>,
     store: Res<WorldStore>,
-    chunks: Query<&Chunk>,
     mut loaded: ResMut<ChunkMap>,
     mut in_flight: ResMut<InFlight>,
     mut loaders: Query<(&Position, &mut ChunkLoader)>,
@@ -102,17 +107,19 @@ fn update_loaded_chunks(
 
         let load_task = io_task_pool.spawn(async move {
             match store.get(ChunkKey { dim: 0, pos }) {
-                Ok(Some(save)) => {
+                Ok(Some(mut save)) => {
+                    let entities = save.take_entities();
+
                     match Chunk::from_save(save, pos, &registry) {
-                        Ok(chunk) => chunk,
+                        Ok(chunk) => (chunk, entities),
                         Err(err) => {
-                            error!("Failed to load chunk: {:?}, regenerating", err);
+                            error!("Failed to load chunk {pos}: {:?}, regenerating", err);
 
                             let gen_task = AsyncComputeTaskPool::get().spawn(async move {
                                 world_generation::generate_chunk(pos, &registry)
                             });
 
-                            return gen_task.await;
+                            return (gen_task.await, None);
                         }
                     }
                 },
@@ -121,7 +128,7 @@ fn update_loaded_chunks(
                         world_generation::generate_chunk(pos, &registry)
                     });
 
-                    return gen_task.await;
+                    return (gen_task.await, None);
                 }
             }
         });
@@ -133,21 +140,56 @@ fn update_loaded_chunks(
     loaded.chunks.retain(|pos, chunk_entity| {
         if desired.contains(pos) { return true; }
 
-        if let Ok(chunk) = chunks.get(*chunk_entity) {
-            let save = chunk.to_save(&shared_block_registry);
+        let chunk_entity = chunk_entity.clone();
+        let store = store.clone();
+        let pos = *pos;
 
-            store.put_many(&[(
-                ChunkKey {
-                    dim: 0,
-                    pos: *pos,
-                },
-                save
-            )]).expect("Write should succeed");
-        }
+        commands.queue(move |world: &mut World| {
+            let Some(chunk) = world
+                .get_entity_mut(chunk_entity)
+                .ok()
+                .and_then(|mut e| e.take::<Chunk>()) else { return; };
 
-        commands.entity(*chunk_entity).despawn();
+            let Some(entity_map) = world
+                .get_entity_mut(chunk_entity)
+                .ok()
+                .and_then(|mut e| e.take::<BlockEntityMap>()) else { return; };
+
+            let type_registry = world.resource::<AppTypeRegistry>().read();
+
+            let dyn_world = DynamicWorldBuilder::from_world(world, &type_registry)
+                .deny_component::<ChildOf>()
+                .deny_component::<ReplicateLike>()
+                .deny_component::<Replicated>()
+                .extract_entities(entity_map.values().map(|e| e.clone()))
+                .build();
+
+            let serializer = DynamicWorldSerializer::new(&dyn_world, &type_registry);
+            let bytes = rmp_serde::to_vec(&serializer);
+
+            drop(type_registry);
+
+            let block_registry = world.resource::<SharedBlockRegistry>().clone();
+
+            if let Ok(chunk_entity) = world.get_entity_mut(chunk_entity) {
+                chunk_entity.despawn();
+            }
+
+            IoTaskPool::get().spawn(async move {
+                let save = chunk.to_save(&block_registry).with_entities(bytes.ok());
+
+                store.put_many(&[(
+                    ChunkKey {
+                        dim: 0,
+                        pos,
+                    },
+                    save
+                )]).expect("Write should succeed");
+            }).detach();
+        });
+
         for mut s in &mut streams {
-            s.visible.remove(pos);
+            s.visible.remove(&pos);
         }
 
         false
@@ -161,12 +203,49 @@ fn collect_generated_chunks(
     mut commands: Commands,
 ) {
     for (e, mut handle) in tasks.iter_mut().take(8) {
-        let Some(chunk) = check_ready(&mut handle.task) else { continue };
+        let Some((chunk, entity_data)) = check_ready(&mut handle.task) else { continue };
 
         in_flight.remove(&handle.pos);
+        commands.entity(e).despawn();
 
         spawn_chunk(chunk, clients, &mut commands);
-        commands.entity(e).despawn();
+        if let Some(entity_data) = entity_data {
+            commands.queue(move |world: &mut World| {
+                let type_registry = world.resource::<AppTypeRegistry>().clone();
+                let mut asset_server = world.resource::<AssetServer>().clone();
+
+                let mut deserializer = rmp_serde::Deserializer::new(entity_data.as_slice());
+                let world_deserializer = WorldDeserializer {
+                    type_registry: &type_registry.read(),
+                    load_from_path: &mut asset_server,
+                };
+
+                let Ok(dynamic_world) = world_deserializer.deserialize(&mut deserializer) else {
+                    error!("Failed to deserialize chunk entities for {e:?}");
+                    return;
+                };
+
+                if dynamic_world.entities.len() > 0 {
+                    info!("Dynamic world has {} entities", dynamic_world.entities.len());
+                    for entity in dynamic_world.entities.iter() {
+                        info!("Entity {e:?} has {} components", entity.components.len());
+
+                        for comp in entity.components.iter() {
+                            info!("Comp {comp:?}");
+                        }
+                    }
+                }
+
+                let mut entity_map = EntityHashMap::default();
+
+                if let Err(err) = dynamic_world.write_to_world(world, &mut entity_map) {
+                    error!("Failed to load chunk entities for {e:?}: {err}");
+                    return;
+                }
+
+                if entity_map.len() > 0 { info!("Loaded chunk entities amount {}", entity_map.len()); }
+            });
+        }
     }
 }
 

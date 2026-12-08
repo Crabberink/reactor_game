@@ -5,7 +5,7 @@ pub mod client;
 pub mod protocol;
 pub mod server;
 pub mod mesh;
-mod entities;
+pub mod entities;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;

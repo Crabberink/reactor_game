@@ -41,7 +41,7 @@ fn handle_connected_player(
     // Lets us decide color/position based on existing number of players
     let num_players = player_query.iter().count();
 
-    let spawn_pos = Vec3::new((num_players * 3) as f32, 1.0, 0.0);
+    let spawn_pos = Vec3::new((num_players * 3) as f32, 5.0, 0.0);
 
     commands.spawn((
         Name::new("Player"),
