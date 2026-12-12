@@ -1,10 +1,23 @@
-use std::borrow::Cow;
-use std::cmp::Ordering;
-use bevy::math::IVec3;
+use std::collections::HashMap;
+use std::time::Duration;
+use arc_bytes::ArcBytes;
+use bevy::log::error;
+use bevy::prelude::*;
+use bevy::tasks::{IoTaskPool, Task};
+use bevy::tasks::futures::check_ready;
+use bevy::time::common_conditions::on_timer;
 use redb::{TableDefinition, TypeName};
 use serde::{Deserialize, Serialize};
+use crate::saving::WorldStore;
 use crate::voxels::{ChunkPos};
-use crate::voxels::protocol::Chunk;
+
+pub struct ChunksSavingPlugin;
+impl Plugin for ChunksSavingPlugin {
+    fn build(&self, app: &mut App) {
+        // Flush queue every 10 seconds
+        app.add_systems(FixedUpdate, schedule_and_handle_writes.run_if(on_timer(Duration::from_secs_f32(10.0))));
+    }
+}
 
 pub const CHUNKS_TABLE: TableDefinition<ChunkKey, ChunkSave> = TableDefinition::new("chunks");
 
@@ -13,8 +26,19 @@ pub enum SaveError {
     Corrupt
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Copy, Clone, Hash, Eq, PartialEq)]
 pub struct ChunkKey { pub dim: u32, pub pos: ChunkPos }
+
+impl ChunkKey {
+    pub fn new(pos: ChunkPos) -> Self {
+        ChunkKey { dim: 0, pos }
+    }
+
+    pub fn with_dim(mut self, dim: u32) -> Self {
+        self.dim = dim;
+        self
+    }
+}
 fn enc(v: i32) -> [u8; 4] { ((v as u32) ^ 0x8000_0000).to_be_bytes() }
 fn dec(b: &[u8]) -> i32 { (u32::from_be_bytes(b.try_into().unwrap()) ^ 0x8000_0000) as i32 }
 impl redb::Value for ChunkKey {
@@ -53,7 +77,12 @@ pub struct ChunkSave {
     pub log2_bits: u8,
     #[serde(with = "serde_bytes")]
     pub words: Vec<u8>,
-    pub entities: Option<Vec<u8>>,
+    #[serde(default, deserialize_with = "de_owned")]
+    pub entities: Option<ArcBytes<'static>>,
+}
+
+fn de_owned<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ArcBytes<'static>>, D::Error> where D: serde::Deserializer<'de> {
+    Ok(Option::<ArcBytes<'de>>::deserialize(d)?.map(ArcBytes::into_owned))
 }
 
 impl ChunkSave {
@@ -68,11 +97,13 @@ impl ChunkSave {
     }
 
     pub fn with_entities(mut self, entities: Option<Vec<u8>>) -> Self {
-        self.entities = entities;
+        self.entities = entities.map(ArcBytes::from);
         self
     }
-    
-    pub fn take_entities(&mut self) -> Option<Vec<u8>> { self.entities.take() }
+
+    pub fn get_entities(&self) -> Option<ArcBytes<'static>> {
+         self.entities.clone()
+    }
 }
 
 impl redb::Value for ChunkSave {
@@ -97,4 +128,54 @@ impl redb::Value for ChunkSave {
     }
 
     fn type_name() -> TypeName { TypeName::new("reactor_game::saving::ChunkSave") }
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct ChunkSaveQueue {
+    waiting: HashMap<ChunkKey, ChunkSave>,
+    write_task: Option<Task<bevy::prelude::Result<(), (redb::Error, HashMap<ChunkKey, ChunkSave>)>>>,
+}
+
+impl ChunkSaveQueue {
+    pub fn new() -> Self {
+        ChunkSaveQueue {
+            waiting: HashMap::new(),
+            write_task: None,
+        }
+    }
+    pub fn get(&self, key: &ChunkKey) -> Option<&ChunkSave> {
+        self.waiting.get(key)
+    }
+
+    pub fn add_save(&mut self, key: ChunkKey, save: ChunkSave) {
+        self.waiting.insert(key, save);
+    }
+
+    pub fn begin_write_to_store(&mut self, store: WorldStore) {
+        if self.write_task.is_some() { return; }
+
+        let to_write = std::mem::take(&mut self.waiting);
+
+        self.write_task = Some(IoTaskPool::get().spawn(async move {
+            store.extend(&to_write).map_err(|err| { (err, to_write) })
+        }));
+    }
+}
+
+fn schedule_and_handle_writes(
+    mut chunk_save_queue: ResMut<ChunkSaveQueue>,
+    store: Res<WorldStore>,
+) {
+    if let Some(task) = &mut chunk_save_queue.write_task {
+        let Some(result) = check_ready(task) else { return };
+
+        if let Err((err, to_write)) = result {
+            error!("Failed to save chunks from queue: {err}");
+            chunk_save_queue.waiting.extend(to_write)
+        }
+
+        chunk_save_queue.write_task = None;
+    }
+
+    chunk_save_queue.begin_write_to_store(store.clone());
 }

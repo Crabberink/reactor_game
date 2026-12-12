@@ -1,25 +1,20 @@
 use crate::voxels::protocol::Chunk;
-use crate::voxels::server::spawn_chunk;
+use crate::voxels::server::{spawn_chunk, spawn_chunk_entities_from_data};
 use crate::voxels::shared::ChunkMap;
-use crate::voxels::{CHUNK_SIZE, ChunkPos};
-use crate::{block_id_palette, blockdefs::BlockRegistry, voxels::{self, world_to_chunk}, world_generation, LoadingState};
+use crate::voxels::{ChunkPos};
+use crate::{voxels::{self, world_to_chunk}, world_generation, LoadingState};
 use avian3d::prelude::Position;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, IoTaskPool, Task};
 use bevy::{platform::collections::HashSet, prelude::*};
 use lightyear::prelude::{ControlledBy, ReplicateLike, Replicated, ReplicationSender, VisibilityExt};
 use std::collections::VecDeque;
-use std::thread::spawn;
-use bevy::log::tracing;
-use bevy::log::tracing_subscriber::registry;
-use bevy::reflect::TypeRegistry;
-use bevy::world_serialization::serde::{DynamicWorldSerializer, WorldDeserializer};
-use lightyear::utils::collections::EntityHashMap;
+use arc_bytes::ArcBytes;
+use bevy::world_serialization::serde::{DynamicWorldSerializer};
 use crate::blockdefs::SharedBlockRegistry;
-use crate::saving::chunks::{ChunkKey, ChunkSave};
-use crate::saving::WorldStore;
+use crate::saving::chunks::{ChunkKey, ChunkSaveQueue};
+use crate::saving::{WorldStore};
 use crate::voxels::entities::BlockEntityMap;
-use serde::de::DeserializeSeed;
 
 pub struct ServerChunksPlugin;
 
@@ -61,7 +56,7 @@ impl ChunkLoader {
 }
 
 #[derive(Component)]
-struct ChunkGenTask { pos: ChunkPos, task: Task<(Chunk, Option<Vec<u8>>)> }
+struct ChunkGenTask { pos: ChunkPos, task: Task<Result<(Chunk, Option<ArcBytes<'static>>), ()>> }
 
 #[derive(Resource, Default, Deref, DerefMut)]
 struct InFlight(HashSet<ChunkPos>);
@@ -71,6 +66,8 @@ const MAX_IN_FLIGHT: usize = 32;
 fn update_loaded_chunks(
     shared_block_registry: Res<SharedBlockRegistry>,
     store: Res<WorldStore>,
+    save_queue: Res<ChunkSaveQueue>,
+    clients: Query<Entity, With<ReplicationSender>>,
     mut loaded: ResMut<ChunkMap>,
     mut in_flight: ResMut<InFlight>,
     mut loaders: Query<(&Position, &mut ChunkLoader)>,
@@ -105,13 +102,23 @@ fn update_loaded_chunks(
         let store = store.clone();
         let registry = shared_block_registry.clone();
 
+        if let Some(save) = save_queue.get(&ChunkKey::new(pos))  {
+            let chunk = Chunk::from_save(save, pos, &registry).expect("New ChunkSave should be valid.");
+
+            let chunk_entity = spawn_chunk(chunk, clients, &mut commands);
+
+            let entities_bytes = save.get_entities();
+            spawn_chunk_entities_from_data(entities_bytes, chunk_entity, &mut commands);
+        };
+
         let load_task = io_task_pool.spawn(async move {
             match store.get(ChunkKey { dim: 0, pos }) {
-                Ok(Some(mut save)) => {
-                    let entities = save.take_entities();
+                // There is a saved chunk
+                Ok(Some(save)) => {
+                    let entities = save.get_entities();
 
-                    match Chunk::from_save(save, pos, &registry) {
-                        Ok(chunk) => (chunk, entities),
+                    match Chunk::from_save(&save, pos, &registry) {
+                        Ok(chunk) => Ok((chunk, entities)),
                         Err(err) => {
                             error!("Failed to load chunk {pos}: {:?}, regenerating", err);
 
@@ -119,16 +126,28 @@ fn update_loaded_chunks(
                                 world_generation::generate_chunk(pos, &registry)
                             });
 
-                            return (gen_task.await, None);
+                            return Ok((gen_task.await, None));
                         }
                     }
                 },
-                _ => {
+                // There is no saved chunk
+                Ok(None) => {
                     let gen_task = AsyncComputeTaskPool::get().spawn(async move {
                         world_generation::generate_chunk(pos, &registry)
                     });
 
-                    return (gen_task.await, None);
+                    return Ok((gen_task.await, None));
+                },
+                // There was an error retrieving the chunk
+                Err(e) => {
+                    match e {
+                        redb::Error::Corrupted(e) => panic!("Save is corrupted: {e}"),
+                        redb::Error::LockPoisoned(e) => panic!("Save Lock is poisoned: {:?}", e),
+                        redb::Error::TableTypeMismatch(e) => panic!("Save Chunk TableType mismatch: {:?}", e),
+                        redb::Error::TypeDefinitionChanged(e) => panic!("Save Chunk TypeDefinition mismatch: {:?}", e),
+                        redb::Error::WouldBlock => return Err(()),
+                        e => panic!("Unexpected error during chunk loading: {e}")
+                    }
                 }
             }
         });
@@ -141,7 +160,6 @@ fn update_loaded_chunks(
         if desired.contains(pos) { return true; }
 
         let chunk_entity = chunk_entity.clone();
-        let store = store.clone();
         let pos = *pos;
 
         commands.queue(move |world: &mut World| {
@@ -175,17 +193,9 @@ fn update_loaded_chunks(
                 chunk_entity.despawn();
             }
 
-            IoTaskPool::get().spawn(async move {
-                let save = chunk.to_save(&block_registry).with_entities(bytes.ok());
-
-                store.put_many(&[(
-                    ChunkKey {
-                        dim: 0,
-                        pos,
-                    },
-                    save
-                )]).expect("Write should succeed");
-            }).detach();
+            let mut chunk_save_queue = world.resource_mut::<ChunkSaveQueue>();
+            let save = chunk.to_save(&block_registry).with_entities(bytes.ok());
+            chunk_save_queue.add_save(ChunkKey::new(pos), save);
         });
 
         for mut s in &mut streams {
@@ -203,49 +213,17 @@ fn collect_generated_chunks(
     mut commands: Commands,
 ) {
     for (e, mut handle) in tasks.iter_mut().take(8) {
-        let Some((chunk, entity_data)) = check_ready(&mut handle.task) else { continue };
+        let Some(gen_result) = check_ready(&mut handle.task) else { continue };
+        let Ok((chunk, entity_data)) = gen_result else {
+            warn!("Skipped chunk at due to load error.");
+            continue;
+        };
 
         in_flight.remove(&handle.pos);
         commands.entity(e).despawn();
 
-        spawn_chunk(chunk, clients, &mut commands);
-        if let Some(entity_data) = entity_data {
-            commands.queue(move |world: &mut World| {
-                let type_registry = world.resource::<AppTypeRegistry>().clone();
-                let mut asset_server = world.resource::<AssetServer>().clone();
-
-                let mut deserializer = rmp_serde::Deserializer::new(entity_data.as_slice());
-                let world_deserializer = WorldDeserializer {
-                    type_registry: &type_registry.read(),
-                    load_from_path: &mut asset_server,
-                };
-
-                let Ok(dynamic_world) = world_deserializer.deserialize(&mut deserializer) else {
-                    error!("Failed to deserialize chunk entities for {e:?}");
-                    return;
-                };
-
-                if dynamic_world.entities.len() > 0 {
-                    info!("Dynamic world has {} entities", dynamic_world.entities.len());
-                    for entity in dynamic_world.entities.iter() {
-                        info!("Entity {e:?} has {} components", entity.components.len());
-
-                        for comp in entity.components.iter() {
-                            info!("Comp {comp:?}");
-                        }
-                    }
-                }
-
-                let mut entity_map = EntityHashMap::default();
-
-                if let Err(err) = dynamic_world.write_to_world(world, &mut entity_map) {
-                    error!("Failed to load chunk entities for {e:?}: {err}");
-                    return;
-                }
-
-                if entity_map.len() > 0 { info!("Loaded chunk entities amount {}", entity_map.len()); }
-            });
-        }
+        let entity = spawn_chunk(chunk, clients, &mut commands);
+        spawn_chunk_entities_from_data(entity_data, entity, &mut commands);
     }
 }
 

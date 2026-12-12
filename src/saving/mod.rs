@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use bevy::prelude::*;
 use redb::{Database, ReadableDatabase, ReadableTable};
-use crate::saving::chunks::{CHUNKS_TABLE, ChunkKey, ChunkSave};
+use crate::saving::chunks::{ChunkKey, ChunkSave, ChunkSaveQueue, CHUNKS_TABLE, ChunksSavingPlugin};
 
 pub mod chunks;
 
@@ -18,7 +19,10 @@ impl Plugin for SavingPlugin {
             panic!("cannot open world file {path:?} (is another instance using it?): {e}")
         });
 
+        app.add_plugins(ChunksSavingPlugin);
+
         app.insert_resource(store);
+        app.insert_resource(ChunkSaveQueue::default());
     }
 }
 
@@ -38,12 +42,12 @@ impl WorldStore {
         Ok(Self(Arc::new(db)))
     }
 
-    pub fn put_many(&self, items: &[(ChunkKey, ChunkSave)]) -> Result<(), redb::Error> {
+    pub fn extend(&self, map: &HashMap<ChunkKey, ChunkSave>) -> Result<(), redb::Error> {
         let txn = self.0.begin_write()?;
         {
             let mut table = txn.open_table(CHUNKS_TABLE)?;
 
-            for (key, save) in items {
+            for (key, save) in map {
                 table.insert(key, save)?;
             }
         }

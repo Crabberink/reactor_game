@@ -4,7 +4,6 @@ use crate::voxels::*;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
-use crate::block_id_palette;
 use crate::saving::chunks::{ChunkSave, SaveError};
 use crate::saving::SAVE_VERSION;
 
@@ -169,7 +168,7 @@ impl Chunk {
         }
     }
 
-    pub fn from_save(save: ChunkSave, pos: ChunkPos, block_registry: &BlockRegistry) -> Result<Self, SaveError> {
+    pub fn from_save(save: &ChunkSave, pos: ChunkPos, block_registry: &BlockRegistry) -> Result<Self, SaveError> {
         let types: Vec<BlockId> = save.palette.iter().map(|name| {
             block_registry.get_id(name).unwrap_or_else(|| {
                 error!("Failed to get a block id for key: '{}'!", name);
@@ -180,7 +179,7 @@ impl Chunk {
         let data = PalettedData::from_save_representation(
             types,
             save.log2_bits,
-            save.words.as_slice()
+            save.words.as_slice(),
         )?;
 
         Ok(Chunk {
