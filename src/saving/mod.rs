@@ -1,7 +1,7 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use bevy::prelude::*;
+use bevy::platform::collections::HashMap;
 use redb::{Database, ReadableDatabase, ReadableTable};
 use crate::saving::chunks::{ChunkKey, ChunkSave, ChunkSaveQueue, CHUNKS_TABLE, ChunksSavingPlugin};
 
@@ -42,12 +42,12 @@ impl WorldStore {
         Ok(Self(Arc::new(db)))
     }
 
-    pub fn extend(&self, map: &HashMap<ChunkKey, ChunkSave>) -> Result<(), redb::Error> {
+    pub fn extend(&self, map: Arc<HashMap<ChunkKey, ChunkSave>>) -> Result<(), redb::Error> {
         let txn = self.0.begin_write()?;
         {
             let mut table = txn.open_table(CHUNKS_TABLE)?;
 
-            for (key, save) in map {
+            for (key, save) in map.iter() {
                 table.insert(key, save)?;
             }
         }

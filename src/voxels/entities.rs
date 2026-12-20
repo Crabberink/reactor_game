@@ -3,10 +3,11 @@ use bevy::ecs::reflect::ReflectCommandExt;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
+use lightyear::prelude::{AppComponentExt, NetworkTarget, Replicate};
 use serde::{Deserialize, Serialize};
 use crate::block_id_palette;
 use crate::blockdefs::{BlockId, BlockPrefabRegistry, BlockRegistry};
-use crate::voxels::{world_to_chunk, BlockPos, VoxelWorld, block_to_chunk};
+use crate::voxels::{world_to_chunk, BlockPos, VoxelWorld, block_to_chunk, block_to_world, block_to_chunk_local, VOXEL_SIZE};
 use crate::voxels::protocol::Chunk;
 use crate::voxels::shared::ChunkMap;
 
@@ -78,7 +79,9 @@ fn handle_block_entity_added(
     };
 
     map.0.insert(entity.pos, trigger.entity);
-    commands.entity(trigger.entity).insert(ChildOf(*chunk_entity));
+    commands.entity(trigger.entity)
+        .insert(ChildOf(*chunk_entity))
+        .insert(Replicate::to_clients(NetworkTarget::All));
 }
 
 fn handle_block_entity_removed(
@@ -101,4 +104,13 @@ fn handle_block_entity_removed(
 #[reflect(Component)]
 pub struct BlockEntity {
     pub pos: BlockPos,
+}
+
+impl BlockEntity {
+    pub fn entity_transform(&self) -> Transform {
+        // Block entities are children of their chunk, so they need to be offset by their local pos
+        let local_translate = block_to_world(block_to_chunk_local(self.pos));
+
+        Transform::from_translation(local_translate + Vec3::splat(VOXEL_SIZE / 2.0))
+    }
 }

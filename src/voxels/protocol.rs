@@ -6,12 +6,14 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 use crate::saving::chunks::{ChunkSave, SaveError};
 use crate::saving::SAVE_VERSION;
+use crate::voxels::entities::BlockEntity;
 
 pub struct VoxelsProtocolPlugin;
 
 impl Plugin for VoxelsProtocolPlugin {
     fn build(&self, app: &mut App) {
         app.component::<Chunk>().replicate_diff();
+        app.component::<BlockEntity>().replicate();
     }
 }
 

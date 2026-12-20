@@ -10,6 +10,7 @@ mod server;
 mod graphics;
 mod saving;
 mod world_generation;
+mod machines;
 
 use crate::cli::*;
 use crate::client::ClientPlugin;
@@ -23,7 +24,7 @@ use std::time::Duration;
 
 fn main() {
     let cli = Cli::parse();
-    let mut app = cli.build_app(Duration::from_secs_f64(1.0 / FIXED_TIMESTEP_HZ), false);
+    let mut app = cli.build_app(Duration::from_secs_f64(1.0 / FIXED_TIMESTEP_HZ), true);
 
     app.add_plugins(SharedPlugin);
 

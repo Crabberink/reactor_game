@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 use arc_bytes::ArcBytes;
+use bevy::platform::collections::HashMap;
 use bevy::log::error;
 use bevy::prelude::*;
 use bevy::tasks::{IoTaskPool, Task};
@@ -133,18 +134,20 @@ impl redb::Value for ChunkSave {
 #[derive(Resource, Default, Debug)]
 pub struct ChunkSaveQueue {
     waiting: HashMap<ChunkKey, ChunkSave>,
-    write_task: Option<Task<bevy::prelude::Result<(), (redb::Error, HashMap<ChunkKey, ChunkSave>)>>>,
+    writing: Arc<HashMap<ChunkKey, ChunkSave>>,
+    write_task: Option<Task<bevy::prelude::Result<(), redb::Error>>>,
 }
 
 impl ChunkSaveQueue {
     pub fn new() -> Self {
         ChunkSaveQueue {
             waiting: HashMap::new(),
+            writing: Arc::new(HashMap::new()),
             write_task: None,
         }
     }
     pub fn get(&self, key: &ChunkKey) -> Option<&ChunkSave> {
-        self.waiting.get(key)
+        self.waiting.get(key).or_else(|| self.writing.get(key))
     }
 
     pub fn add_save(&mut self, key: ChunkKey, save: ChunkSave) {
@@ -154,10 +157,18 @@ impl ChunkSaveQueue {
     pub fn begin_write_to_store(&mut self, store: WorldStore) {
         if self.write_task.is_some() { return; }
 
-        let to_write = std::mem::take(&mut self.waiting);
+        let Some(writing) = Arc::get_mut(&mut self.writing) else {
+            warn!("Attempted to modify the writing queue while a write task was running");
+            return;
+        };
+
+        let waiting = std::mem::take(&mut self.waiting);
+        writing.extend(waiting);
+
+        let writing_handle = self.writing.clone();
 
         self.write_task = Some(IoTaskPool::get().spawn(async move {
-            store.extend(&to_write).map_err(|err| { (err, to_write) })
+            store.extend(writing_handle)
         }));
     }
 }
@@ -169,9 +180,10 @@ fn schedule_and_handle_writes(
     if let Some(task) = &mut chunk_save_queue.write_task {
         let Some(result) = check_ready(task) else { return };
 
-        if let Err((err, to_write)) = result {
+        if let Err(err) = result {
             error!("Failed to save chunks from queue: {err}");
-            chunk_save_queue.waiting.extend(to_write)
+        } else {
+            chunk_save_queue.writing = Arc::new(HashMap::new())
         }
 
         chunk_save_queue.write_task = None;

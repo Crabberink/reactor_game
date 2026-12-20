@@ -2,6 +2,7 @@ use crate::player::protocol::PlayerProtocolPlugin;
 use crate::voxels::protocol::VoxelsProtocolPlugin;
 use bevy::prelude::*;
 use lightyear::prelude::*;
+use crate::machines::protocol::MachinesProtocolPlugin;
 
 pub struct ProtocolPlugin;
 impl Plugin for ProtocolPlugin {
@@ -10,5 +11,6 @@ impl Plugin for ProtocolPlugin {
 
 		app.add_plugins(PlayerProtocolPlugin);
 		app.add_plugins(VoxelsProtocolPlugin);
+		app.add_plugins(MachinesProtocolPlugin);
 	}
 }

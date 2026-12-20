@@ -5,6 +5,7 @@ use bevy::app::{App, Plugin, Startup};
 use bevy::light::DirectionalLight;
 use bevy::prelude::*;
 use crate::graphics::GraphicsPlugin;
+use crate::machines::client::ClientMachinesPlugin;
 
 pub struct ClientPlugin;
 
@@ -15,6 +16,7 @@ impl Plugin for ClientPlugin {
         app.add_plugins(GraphicsPlugin);
         app.add_plugins(ClientPlayerPlugin);
         app.add_plugins(ClientVoxelsPlugin);
+        app.add_plugins(ClientMachinesPlugin);
     }
 }
 

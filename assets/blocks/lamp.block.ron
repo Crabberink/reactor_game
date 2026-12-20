@@ -1,0 +1,9 @@
+BlockDefinition(
+	name: "Lamp",
+	key: "rg_lamp",
+	hardness: 1.0,
+	texture: "textures/Lamp_8.png",
+	entity_comps: {
+		"LightBlockEntityComponent": {}
+	}
+)
